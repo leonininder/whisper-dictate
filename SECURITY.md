@@ -21,7 +21,7 @@ WhisperDictate listens to your microphone and types into other apps. That makes 
 | Recognized text | Focused text field, or the clipboard as a fallback | Control and text-direction characters removed; never typed into password fields; focus checked before every edit; clipboard copy marked transient so clipboard-history apps skip it |
 | History | `~/Documents/WhisperDictate/history/YYYY-MM-DD.md` (configurable, or `off`) | Folder `0700`, files `0600`, symlinks refused; password-field dictations are not saved |
 | Settings | `~/.config/whisper-dictate/config.txt`, `replace.txt` | Folder `0700`, files `0600` |
-| Diagnostic log | `~/Library/Logs/WhisperDictate.log` | `0600`, rotated at 1 MB, contains events and app names but never what you said |
+| Diagnostic log | `~/Library/Logs/WhisperDictate.log` | `0600`, rotated at 1 MB, contains events, app names, and per dictation its length, audio level and character count, but never what you said |
 | Model | `~/.cache/whisper/` (or the path you set) | Downloaded by you over HTTPS; the README lists its SHA-256 |
 | Signing material | Your own keychain created by `setup_signing.sh` | Separate keychain, locked again after each build, excluded from git |
 

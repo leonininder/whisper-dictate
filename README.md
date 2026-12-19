@@ -282,7 +282,7 @@ Lama CPP=llama.cpp
 - **Password fields.** If the cursor is in a password field, nothing is typed, copied or saved, and the caption is hidden. If another app has turned on macOS secure input (for example a password prompt), WhisperDictate does not type automatically.
 - **Focus guard.** While typing as you speak, WhisperDictate checks before every edit that the same app and the same text field still have focus. If focus moved, it stops typing, sends no backspaces, and copies the full text instead.
 - **Clean text only.** Control characters such as line breaks or Escape, and invisible text-direction characters, are removed before anything is typed, so a recognition result cannot press Enter in a terminal.
-- A diagnostic log is written to `~/Library/Logs/WhisperDictate.log` (readable only by you, rotated at 1 MB). It records events such as start and stop, which app was focused and whether a text field was found. It does **not** record what you said.
+- A diagnostic log is written to `~/Library/Logs/WhisperDictate.log` (readable only by you, rotated at 1 MB). It records events such as start and stop, which app was focused, whether a text field was found, and for each dictation its length, audio level and number of characters. It does **not** record what you said.
 - **Clipboard.** With Accessibility permission, text is typed with simulated key presses and the clipboard is never touched. Only when the text cannot be typed (no text field, no permission, or the focus guard stopped typing) is it put on the clipboard so you can press `⌘V`. That copy is marked as transient, so clipboard-history apps that follow the [nspasteboard.org](http://nspasteboard.org/) convention do not keep it. macOS Universal Clipboard may still offer it to your other Apple devices.
 - Settings files in `~/.config/whisper-dictate/` are readable only by you.
 
@@ -301,6 +301,8 @@ See [SECURITY.md](SECURITY.md) for the threat model, the protections built into 
 | `沒游標→只複製` (no cursor, copy only) | The focused element is not editable. The text is on the clipboard; press `⌘V` |
 | `密碼欄位` (password field) | Intended: nothing is typed or saved in password fields |
 | `系統安全輸入已開啟` (secure input is on) | Another app turned on macOS secure input. Close the password prompt or the app that keeps secure input on |
+| `音量峰值 0.000` (peak level 0) | The microphone delivered silence. Check System Settings → Privacy & Security → Microphone, and the input device in Sound settings |
+| `麥克風開啟失敗` (microphone could not be opened) | No input device, or the device is in use. The reason follows in the log line |
 | `聽寫中焦點改變` (focus changed while dictating) | You switched window or field while speaking. The full text is on the clipboard; press `⌘V` |
 
 > The log is currently written in Chinese only; the English meaning is given in parentheses above.

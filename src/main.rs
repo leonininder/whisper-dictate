@@ -559,6 +559,7 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
         let rec = match demo.clone().map(audio::Recorder::from_file).map(Ok).unwrap_or_else(audio::Recorder::start) {
             Ok(r) => r,
             Err(e) => {
+                diag(&format!("開始聽寫：麥克風開啟失敗：{e:#}"));
                 set(&shared, &ctx, |s| {
                     s.error = Some(format!("{e:#}"));
                     s.linger_until = Some(Instant::now() + Duration::from_secs(4));
@@ -647,6 +648,17 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
         });
         // 只印時間與字數：聽寫內容不輸出到標準輸出（可能被導到系統日誌）
         println!("[{:.2}s] {} chars", t0.elapsed().as_secs_f32(), text.chars().count());
+        // 診斷用：只記錄長度、音量與字數，不記錄內容。音量峰值接近 0 代表麥克風沒有收到聲音（例如權限被擋）
+        let peak = pcm.iter().fold(0f32, |m, x| m.max(x.abs()));
+        diag(&format!(
+            "停止聽寫{}：錄音 {:.1} 秒，音量峰值 {:.3}，平均音量 {:.4}，辨識 {} 字，邊聽邊輸入={}",
+            if demo.is_some() { "（示範）" } else { "" },
+            pcm.len() as f32 / audio::WHISPER_RATE as f32,
+            peak,
+            audio::rms(&pcm),
+            text.chars().count(),
+            if live_on { "開" } else { "關" }
+        ));
 
         // 停止後才輸入的情況：先判斷（不輸入），密碼欄位就不存歷史
         let decision = (!live_on && !text.is_empty() && demo.is_none()).then(|| decide_insert("停止聽寫"));
