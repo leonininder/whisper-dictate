@@ -2,6 +2,8 @@
 name = "whisper-dictate"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+description = "Offline voice typing for macOS with Whisper"
 
 [dependencies]
 anyhow = "1.0.105"

@@ -28,6 +28,7 @@ Supports **English**, **Traditional Chinese (繁體中文)** and **Simplified Ch
 - [How it works](#how-it-works)
 - [Development](#development)
 - [Acknowledgements](#acknowledgements)
+- [License](#license)
 
 ## Features
 
@@ -392,3 +393,9 @@ When you run the binary from a terminal, macOS gives the microphone and Accessib
 - [OpenAI Whisper](https://github.com/openai/whisper): the speech recognition model
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp) and [whisper-rs](https://github.com/tazz4843/whisper-rs): fast local inference with Metal
 - [egui / eframe](https://github.com/emilk/egui), [tray-icon](https://github.com/tauri-apps/tray-icon), [global-hotkey](https://github.com/tauri-apps/global-hotkey), [cpal](https://github.com/RustAudio/cpal), [zhconv](https://github.com/Gowee/zhconv-rs)
+
+The Whisper models are released by OpenAI under the MIT License. They are downloaded separately and are not part of this repository.
+
+## License
+
+WhisperDictate is released under the [MIT License](LICENSE).
