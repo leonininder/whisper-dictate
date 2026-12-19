@@ -104,8 +104,8 @@ impl Tray {
                 crate::cursor::open_accessibility_settings();
             } else if e.id == id_hist {
                 if let Some(dir) = &history_dir {
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = Command::new("open").arg(dir).spawn();
+                    let _ = crate::privfs::ensure_dir(dir);
+                    let _ = Command::new("/usr/bin/open").arg(dir).spawn();
                 }
             } else if e.id == id_cfg {
                 open_text(&config_dir.join("config.txt"));
@@ -275,11 +275,11 @@ impl Tray {
 fn open_text(path: &Path) {
     if !path.exists() {
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = crate::privfs::ensure_dir(dir);
         }
-        let _ = std::fs::write(path, "# One setting per line (key=value). Restart WhisperDictate after editing.\n");
+        let _ = crate::privfs::write(path, "# One setting per line (key=value). Restart WhisperDictate after editing.\n");
     }
-    let _ = Command::new("open").arg("-t").arg(path).spawn();
+    let _ = Command::new("/usr/bin/open").arg("-t").arg(path).spawn();
 }
 
 /// alt+Space → ⌥ Space

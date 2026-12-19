@@ -8,7 +8,7 @@
 /// 不能太小：每 10 秒確認一段文字時，確認版可能和先前打出去的字不同（例如 llama.cpp → LamaCPP），
 /// 確認版之後不會再變，差異若超過上限就永遠對不上，後面完全不再輸入（實測 37.9 秒音檔卡了 17 秒）。
 /// 兩輪辨識一致才會修正，所以大幅修正只發生在內容穩定時。
-const MAX_LIVE_FIX: usize = 80;
+pub const MAX_LIVE_FIX: usize = 80;
 
 #[derive(Default)]
 pub struct LiveTyper {

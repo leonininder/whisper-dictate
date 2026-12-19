@@ -8,6 +8,7 @@ mod history;
 mod i18n;
 mod live;
 mod paste;
+mod privfs;
 mod tray;
 mod ui;
 
@@ -73,14 +74,21 @@ pub fn config_set(key: &str, value: &str) {
     if !found {
         lines.push(format!("{key}={value}"));
     }
-    let _ = std::fs::write(&path, lines.join("\n") + "\n");
+    if let Some(dir) = path.parent() {
+        let _ = privfs::ensure_dir(dir);
+    }
+    let _ = privfs::write(&path, &(lines.join("\n") + "\n"));
 }
 
-/// 診斷日誌：~/Library/Logs/WhisperDictate.log（游標偵測結果等）
+/// 診斷日誌：~/Library/Logs/WhisperDictate.log（游標偵測結果等，不含聽寫內容）。
+/// 只有本人可讀；超過 1 MB 就改名成 .log.1（只留一份舊檔）。
 pub fn diag(msg: &str) {
     use std::io::Write;
-    let path = format!("{}/Library/Logs/WhisperDictate.log", std::env::var("HOME").unwrap_or_default());
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    let path = std::path::PathBuf::from(format!("{}/Library/Logs/WhisperDictate.log", std::env::var("HOME").unwrap_or_default()));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::rename(&path, path.with_extension("log.1"));
+    }
+    if let Ok(mut f) = privfs::open_append(&path) {
         let _ = writeln!(f, "{} {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
 }
@@ -88,22 +96,40 @@ pub fn diag(msg: &str) {
 /// 「邊聽邊輸入」開關：on＝說話時穩定的字直接打進游標；off＝停止後一次輸入
 pub static LIVE_INSERT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// 判斷現在能不能自動輸入：開關、權限、游標三關都過才行。回傳 (可以, 不行時的提示)
-fn decide_insert(when: &str) -> (bool, String) {
+/// 自動輸入的判斷結果
+struct Decision {
+    /// 可以自動輸入
+    insert: bool,
+    /// 不能輸入時給使用者看的提示
+    why: String,
+    /// 游標在密碼欄位：不輸入、不存歷史、不複製
+    secure: bool,
+    /// 可以輸入時的目標（app 與元件），之後用來確認焦點沒換走
+    target: Option<cursor::Target>,
+}
+
+impl Decision {
+    fn no(why: &str) -> Self {
+        Decision { insert: false, why: why.into(), secure: false, target: None }
+    }
+}
+
+/// 判斷現在能不能自動輸入：開關、權限、游標三關都過才行。
+fn decide_insert(when: &str) -> Decision {
     if !AUTO_INSERT.load(std::sync::atomic::Ordering::Relaxed) {
-        return (false, t(
+        return Decision::no(t(
             "📋 Copied. Press ⌘V to paste (auto-insert is off)",
             "📋 已複製，請按 ⌘V（自動輸入已關閉）",
             "📋 已复制，请按 ⌘V（自动输入已关闭）",
-        ).into());
+        ));
     }
     if !cursor::trusted(false) {
         diag(&format!("{when}：沒有「輔助使用」權限→只複製"));
-        return (false, t(
+        return Decision::no(t(
             "📋 Copied. Press ⌘V to paste (Accessibility is off; click 🎙 in the menu bar to enable it)",
             "📋 已複製，請按 ⌘V（未開「輔助使用」權限，點選單列 🎙 開啟）",
             "📋 已复制，请按 ⌘V（未开启「辅助功能」权限，点菜单栏 🎙 开启）",
-        ).into());
+        ));
     }
     let d = cursor::detect();
     diag(&format!(
@@ -113,11 +139,32 @@ fn decide_insert(when: &str) -> (bool, String) {
         if d.has_cursor { "有游標→輸入" } else { "沒游標→只複製" },
         d.reason
     ));
-    (d.has_cursor, t(
-        "📋 No text cursor found. Copied; press ⌘V to paste",
-        "📋 沒有偵測到輸入游標，已複製，請按 ⌘V",
-        "📋 没有检测到输入光标，已复制，请按 ⌘V",
-    ).into())
+    if d.secure {
+        return Decision {
+            secure: true,
+            ..Decision::no(t(
+                "🔒 Password field: nothing was typed, copied or saved",
+                "🔒 密碼欄位：沒有輸入、複製或存檔",
+                "🔒 密码栏位：没有输入、复制或保存",
+            ))
+        };
+    }
+    Decision {
+        insert: d.has_cursor,
+        why: t(
+            "📋 No text cursor found. Copied; press ⌘V to paste",
+            "📋 沒有偵測到輸入游標，已複製，請按 ⌘V",
+            "📋 没有检测到输入光标，已复制，请按 ⌘V",
+        )
+        .into(),
+        secure: false,
+        target: d.target,
+    }
+}
+
+/// 密碼欄位時，字幕不顯示說出來的內容
+fn hidden_text() -> String {
+    t("🔒 (hidden: password field)", "🔒（已隱藏：密碼欄位）", "🔒（已隐藏：密码栏位）").into()
 }
 
 /// 快捷鍵模式
@@ -478,12 +525,26 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
     // 診斷用：每 2 秒記錄一次游標偵測結果（共 30 次），不用聽寫也能看偵測準不準
     if std::env::var_os("WD_PROBE").is_some() {
         std::thread::spawn(|| {
+            let mut prev: Option<cursor::Target> = None;
             for _ in 0..30 {
                 std::thread::sleep(Duration::from_secs(2));
                 let d = cursor::detect();
-                diag(&format!("探測：app={} role={} 有游標={} 原因={}", d.app, d.role, d.has_cursor, d.reason));
+                // 同一元件＝跟上一次偵測是同一個輸入框（確認打字時元件不會被換掉，焦點保護才不會誤判）
+                let same = match (&prev, &d.target) {
+                    (Some(a), Some(b)) => if a.same_as(b) { "是" } else { "否" },
+                    _ => "-",
+                };
+                diag(&format!("探測：app={} role={} 有游標={} 同一元件={same} 原因={}", d.app, d.role, d.has_cursor, d.reason));
+                prev = d.target;
             }
         });
+    }
+    // 舊版建立的歷史紀錄與設定檔可能是所有人可讀，啟動時收緊成只有本人可讀
+    if let Some(dir) = &cfg.history {
+        history::harden(dir);
+    }
+    if let Some(dir) = config_path().parent() {
+        privfs::harden(dir, "txt");
     }
     // 測試用：模型（GPU）載入後立刻結束，確認結束時不會當掉
     if std::env::var_os("WD_TEST_QUIT").is_some() {
@@ -516,9 +577,13 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
 
         let mut st = Streamer::new(cfg.commit_after_s);
         // 開始時判斷要不要邊聽邊輸入（有開、有權限、而且游標在可打字的地方）
-        let live_on = demo.is_none()
-            && LIVE_INSERT.load(std::sync::atomic::Ordering::Relaxed)
-            && decide_insert("開始聽寫").0;
+        let start = (demo.is_none() && LIVE_INSERT.load(std::sync::atomic::Ordering::Relaxed))
+            .then(|| decide_insert("開始聽寫"));
+        let mut secure = start.as_ref().is_some_and(|d| d.secure);
+        // 有目標才邊聽邊輸入；之後每一輪打字前都確認焦點還在同一個 app 的同一個輸入框
+        let live_target = start.and_then(|d| if d.insert { d.target } else { None });
+        let live_on = live_target.is_some();
+        let mut live_lost = false;
         let mut typer = live::LiveTyper::default();
         // 錄音中：每 ~350 ms 跑一輪預覽，直到依模式判斷該停止
         loop {
@@ -549,14 +614,25 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
                 eprintln!("[預覽] {e:#}");
             }
             let shown = st.display();
-            if live_on {
-                if let Some(ed) = typer.on_hypothesis(&shown) {
-                    if let Err(e) = paste::backspace(ed.backspaces).and_then(|_| paste::type_text(&ed.text)) {
-                        eprintln!("[即時輸入] {e:#}");
+            if let Some(tg) = live_target.as_ref().filter(|_| !live_lost) {
+                match tg.still_focused() {
+                    Some(true) => {
+                        if let Some(ed) = typer.on_hypothesis(&shown) {
+                            if let Err(e) = paste::backspace(ed.backspaces).and_then(|_| paste::type_text(&ed.text)) {
+                                eprintln!("[即時輸入] {e:#}");
+                            }
+                        }
                     }
+                    // 焦點換到別的 app 或別的輸入框：停止輸入，絕不對別的視窗打字或退格
+                    Some(false) => {
+                        live_lost = true;
+                        diag("聽寫中焦點改變：停止邊聽邊輸入，最後改為複製");
+                    }
+                    None => {} // 暫時查不到（app 忙碌），這一輪先不打
                 }
             }
-            set(&shared, &ctx, |s| s.text = shown);
+            let caption = if secure { hidden_text() } else { shown };
+            set(&shared, &ctx, |s| s.text = caption);
         }
 
         // 放開：多收 150 ms 尾音再關麥克風，然後做最終辨識
@@ -569,12 +645,18 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
             eprintln!("[最終] {e:#}");
             st.display()
         });
-        println!("[{:.2}s] {text}", t0.elapsed().as_secs_f32());
+        // 只印時間與字數：聽寫內容不輸出到標準輸出（可能被導到系統日誌）
+        println!("[{:.2}s] {} chars", t0.elapsed().as_secs_f32(), text.chars().count());
 
+        // 停止後才輸入的情況：先判斷（不輸入），密碼欄位就不存歷史
+        let decision = (!live_on && !text.is_empty() && demo.is_none()).then(|| decide_insert("停止聽寫"));
+        if decision.as_ref().is_some_and(|d| d.secure) {
+            secure = true;
+        }
         // 先存檔再輸入：就算輸入失敗，文字也找得回來
         let mut notice = None;
         let mut err = None;
-        if !text.is_empty() && demo.is_none() {
+        if !text.is_empty() && demo.is_none() && !secure {
             if let Some(dir) = &cfg.history {
                 let secs = pcm.len() as f32 / audio::WHISPER_RATE as f32;
                 if let Err(e) = history::append(dir, &text, secs) {
@@ -583,21 +665,40 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
                 }
             }
         }
-        if live_on {
+        if let Some(tg) = &live_target {
             // 邊聽邊輸入：只修正已輸入但跟最終結果不同的尾巴，再補上剩下的字
             let edit = typer.finish(&text);
-            diag(&format!("停止聽寫：退格 {} 字，補打 {} 字", edit.backspaces, edit.text.chars().count()));
-            if let Err(e) = paste::backspace(edit.backspaces).and_then(|_| paste::type_text(&edit.text)) {
+            // 焦點換走了、或要退格的字太多（可能刪到使用者原本的內容）：不動游標處，改為複製全文
+            let focused = !live_lost && still_focused_retry(tg);
+            if focused && edit.backspaces <= live::MAX_LIVE_FIX {
+                diag(&format!("停止聽寫：退格 {} 字，補打 {} 字", edit.backspaces, edit.text.chars().count()));
+                if let Err(e) = paste::backspace(edit.backspaces).and_then(|_| paste::type_text(&edit.text)) {
+                    err = Some(format!("{}{e:#}", t("Typing failed: ", "輸入失敗：", "输入失败：")));
+                }
+            } else {
+                diag(&format!("停止聽寫：焦點已改變={} 需退格 {} 字→不動游標，改為複製", !focused, edit.backspaces));
+                notice = Some(t(
+                    "📋 Typing stopped to keep your other text safe. The full text is copied; press ⌘V",
+                    "📋 為了不影響其他內容，已停止輸入。全文已複製，請按 ⌘V",
+                    "📋 为了不影响其他内容，已停止输入。全文已复制，请按 ⌘V",
+                ).into());
+                if let Err(e) = paste::copy_only(&text) {
+                    err = Some(format!("{}{e:#}", t("Copy failed: ", "複製失敗：", "复制失败：")));
+                }
+            }
+        } else if let Some(d) = decision {
+            // 停止後一次輸入（或開始時沒有游標）
+            let result = if d.secure {
+                notice = Some(d.why);
+                Ok(())
+            } else if d.insert {
+                paste::type_text(&text)
+            } else {
+                notice = Some(d.why);
+                paste::copy_only(&text)
+            };
+            if let Err(e) = result {
                 err = Some(format!("{}{e:#}", t("Typing failed: ", "輸入失敗：", "输入失败：")));
-            }
-        } else if !text.is_empty() && demo.is_none() {
-            // 停止後一次輸入（或開始時沒有游標）：現在再判斷一次
-            let (insert, why) = decide_insert("停止聽寫");
-            if !insert {
-                notice = Some(why);
-            }
-            if let Err(e) = paste::insert_text(&text, insert) {
-                err = Some(format!("{}{e:#}", t("Paste failed: ", "貼上失敗：", "粘贴失败：")));
             }
         }
         let linger = if notice.is_some() { 3500 } else { 1600 };
@@ -605,6 +706,8 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
             s.phase = Phase::Idle;
             s.text = if text.is_empty() {
                 t("(No speech detected)", "（沒有聽到聲音）", "（没有听到声音）").into()
+            } else if secure {
+                hidden_text()
             } else {
                 text
             };
@@ -613,6 +716,17 @@ fn worker(cfg: Config, rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, ctx: egui:
             s.linger_until = Some(Instant::now() + Duration::from_millis(linger));
         });
     }
+}
+
+/// 停止時確認焦點：app 忙碌查不到時稍等重試，仍不確定就當作換走（不冒險打到別的地方）
+fn still_focused_retry(tg: &cursor::Target) -> bool {
+    for _ in 0..3 {
+        if let Some(same) = tg.still_focused() {
+            return same;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 #[cfg(test)]

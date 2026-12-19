@@ -23,10 +23,12 @@ Supports **English**, **Traditional Chinese (繁體中文)** and **Simplified Ch
 - [Languages](#languages)
 - [Settings](#settings)
 - [Privacy](#privacy)
+- [Security](#security)
 - [Troubleshooting](#troubleshooting)
 - [Uninstall](#uninstall)
 - [How it works](#how-it-works)
 - [Development](#development)
+- [Roadmap](#roadmap)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
 
@@ -39,6 +41,7 @@ Supports **English**, **Traditional Chinese (繁體中文)** and **Simplified Ch
 - **Three languages** (English, Traditional Chinese, Simplified Chinese), switchable from the menu bar without restarting. The whole interface follows the language you choose.
 - **Fully offline.** No account, no subscription, no network connection needed after the model is downloaded.
 - **Safe fallback.** If there is no text field under the cursor, the text is copied to the clipboard and you are told to press `⌘V`.
+- **Safe by design.** Never types into password fields. If you switch to another window while speaking, typing stops at once, so nothing lands in the wrong place.
 - **History.** Every result is saved to a local Markdown file before it is typed, so nothing is lost if typing fails. History can be turned off.
 - **Custom vocabulary.** A hint prompt and a replacement list help with names and technical terms.
 
@@ -275,9 +278,17 @@ Lama CPP=llama.cpp
 
 - **Audio is processed on your Mac and never uploaded.** WhisperDictate makes no network connections. The only download is the model, which you fetch yourself.
 - The microphone is on only while you are dictating. macOS shows its orange microphone indicator during that time.
-- **History** (on by default) is saved as one Markdown file per day in `~/Documents/WhisperDictate/history`. It stays on your Mac. Set `history=off` to disable it, and delete the folder to remove past entries.
-- A diagnostic log is written to `~/Library/Logs/WhisperDictate.log`. It records events such as start and stop, which app was focused and whether a text field was found. It does **not** record what you said.
-- **Clipboard.** Typing while you speak uses simulated key presses and does not touch the clipboard. When the whole result is typed once after you stop, it is pasted through the clipboard and your previous clipboard content is restored right after. When there is no text field (or no Accessibility permission), the result is left on the clipboard so you can press `⌘V`.
+- **History** (on by default) is saved as one Markdown file per day in `~/Documents/WhisperDictate/history`. Only your user account can read it (folder `0700`, files `0600`). WhisperDictate itself never uploads it, but if iCloud "Desktop & Documents" sync is on, macOS syncs this folder to iCloud. To avoid that, set `history=` to a folder outside `~/Documents` (for example `~/Library/Application Support/WhisperDictate/history`) or `history=off`. Delete the folder to remove past entries.
+- **Password fields.** If the cursor is in a password field, nothing is typed, copied or saved, and the caption is hidden. If another app has turned on macOS secure input (for example a password prompt), WhisperDictate does not type automatically.
+- **Focus guard.** While typing as you speak, WhisperDictate checks before every edit that the same app and the same text field still have focus. If focus moved, it stops typing, sends no backspaces, and copies the full text instead.
+- **Clean text only.** Control characters such as line breaks or Escape, and invisible text-direction characters, are removed before anything is typed, so a recognition result cannot press Enter in a terminal.
+- A diagnostic log is written to `~/Library/Logs/WhisperDictate.log` (readable only by you, rotated at 1 MB). It records events such as start and stop, which app was focused and whether a text field was found. It does **not** record what you said.
+- **Clipboard.** With Accessibility permission, text is typed with simulated key presses and the clipboard is never touched. Only when the text cannot be typed (no text field, no permission, or the focus guard stopped typing) is it put on the clipboard so you can press `⌘V`. That copy is marked as transient, so clipboard-history apps that follow the [nspasteboard.org](http://nspasteboard.org/) convention do not keep it. macOS Universal Clipboard may still offer it to your other Apple devices.
+- Settings files in `~/.config/whisper-dictate/` are readable only by you.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the threat model, the protections built into the app, known limitations and how to report a problem.
 
 ## Troubleshooting
 
@@ -288,6 +299,9 @@ Lama CPP=llama.cpp
 | `沒有「輔助使用」權限` (no Accessibility permission) | Turn on WhisperDictate in System Settings → Privacy & Security → Accessibility |
 | `沒有聚焦的元件` (no focused element) | The front app did not report a text field. Click into the field first, then dictate |
 | `沒游標→只複製` (no cursor, copy only) | The focused element is not editable. The text is on the clipboard; press `⌘V` |
+| `密碼欄位` (password field) | Intended: nothing is typed or saved in password fields |
+| `系統安全輸入已開啟` (secure input is on) | Another app turned on macOS secure input. Close the password prompt or the app that keeps secure input on |
+| `聽寫中焦點改變` (focus changed while dictating) | You switched window or field while speaking. The full text is on the clipboard; press `⌘V` |
 
 > The log is currently written in Chinese only; the English meaning is given in parentheses above.
 
@@ -345,6 +359,8 @@ This certificate is for your own Mac only. Do not share its keychain or private 
 
 The build also rewrites your home folder path to `~` in the compiled binary, so the app does not contain your user name.
 
+The app is signed with the **hardened runtime**, which stops other programs from injecting code into it and borrowing its Accessibility and microphone permissions. `entitlements.plist` allows only microphone input. After signing, `bundle.sh` locks the signing keychain again.
+
 ## Development
 
 ```bash
@@ -381,10 +397,14 @@ When you run the binary from a terminal, macOS gives the microphone and Accessib
 | `src/i18n.rs` | Language setting and interface strings |
 | `src/audio.rs` | Microphone capture, mono mixdown, resampling to 16 kHz, WAV loading |
 | `src/cursor.rs` | Text cursor detection and permission checks (Accessibility API) |
-| `src/paste.rs` | Typing, backspacing and clipboard paste |
+| `src/paste.rs` | Typing, backspacing and copy-only clipboard fallback |
 | `src/tray.rs` | Menu bar icon and menu |
 | `src/ui.rs` | Transparent, always-on-top, click-through caption window (egui) |
 | `src/history.rs` | Saving results to Markdown |
+| `src/privfs.rs` | Private files: folders `0700`, files `0600`, symlinks refused |
+| `entitlements.plist` | Hardened runtime exception for microphone input |
+| `SECURITY.md` | Threat model, protections, limitations, reporting |
+| `docs/ROADMAP.md` | Planned improvements |
 | `bundle.sh` | Builds and signs `dist/WhisperDictate.app` |
 | `setup_signing.sh` | Creates the local signing certificate |
 
@@ -396,6 +416,12 @@ When you run the binary from a terminal, macOS gives the microphone and Accessib
 
 The Whisper models are released by OpenAI under the MIT License. They are downloaded separately and are not part of this repository.
 
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## License
 
-WhisperDictate is released under the [MIT License](LICENSE).
+The WhisperDictate source code is released under the [MIT License](LICENSE).
+
+Note on dependencies: the Chinese script conversion uses [zhconv](https://github.com/Gowee/zhconv-rs), which is licensed **GPL-2.0-or-later**. An app built from this source links zhconv into the binary, so if you distribute a built app, the GPL terms apply to that binary. Replacing zhconv with a permissively licensed converter is on the roadmap.

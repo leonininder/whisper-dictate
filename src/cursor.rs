@@ -1,7 +1,7 @@
 //! 偵測「目前有沒有輸入游標」：用 macOS 輔助使用（Accessibility）API 問系統，
 //! 目前聚焦的 UI 元件是不是可以打字的文字欄位。需要「輔助使用」權限。
 
-use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
+use core_foundation::base::{CFEqual, CFRelease, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::string::{CFString, CFStringRef};
 use std::ffi::{CStr, c_char, c_void};
@@ -28,12 +28,62 @@ unsafe extern "C" {
     fn objc_autoreleasePoolPop(pool: *mut c_void);
 }
 
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    /// 有 app 開啟「安全輸入」（例如密碼視窗）時為真：這時不自動打字
+    fn IsSecureEventInputEnabled() -> u8;
+}
+
 /// 偵測結果，附上判斷依據（寫進診斷日誌用）
 pub struct Detection {
     pub has_cursor: bool,
+    /// 游標在密碼欄位：不打字、不存歷史、不複製、字幕遮住
+    pub secure: bool,
     pub app: String,
     pub role: String,
     pub reason: String,
+    /// 有游標時記住目標（app 與輸入元件），之後每次打字前確認焦點沒有換走
+    pub target: Option<Target>,
+}
+
+/// 開始輸入時的目標：前景 app 的 pid 與聚焦的元件（持有一個參照，Drop 時釋放）
+pub struct Target {
+    pid: i32,
+    el: AXUIElementRef,
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.el) };
+    }
+}
+
+impl Target {
+    /// 焦點還在同一個 app 的同一個元件嗎？Some(false)＝換走了；None＝暫時查不到（app 忙碌），下一輪再看
+    pub fn still_focused(&self) -> Option<bool> {
+        let (pid, _) = frontmost_app()?;
+        if pid != self.pid {
+            return Some(false);
+        }
+        unsafe {
+            let app_el = AXUIElementCreateApplication(pid);
+            if app_el.is_null() {
+                return None;
+            }
+            AXUIElementSetMessagingTimeout(app_el, 0.5);
+            let focused = copy_attr(app_el, "AXFocusedUIElement");
+            CFRelease(app_el);
+            let el = focused?;
+            let same = CFEqual(el, self.el) != 0;
+            CFRelease(el);
+            Some(same)
+        }
+    }
+
+    /// 兩次偵測是不是同一個元件（探測模式用來確認元件在打字時會不會被換掉）
+    pub fn same_as(&self, other: &Target) -> bool {
+        self.pid == other.pid && unsafe { CFEqual(self.el, other.el) } != 0
+    }
 }
 
 /// 一律可以打字的角色
@@ -98,8 +148,14 @@ pub fn detect() -> Detection {
         };
         AXUIElementSetMessagingTimeout(el, 0.5);
         let role = string_attr(el, "AXRole").unwrap_or_default();
+        let subrole = string_attr(el, "AXSubrole").unwrap_or_default();
 
-        let result = if TEXT_ROLES.contains(&role.as_str()) {
+        let result = if subrole == "AXSecureTextField" {
+            // 密碼欄位：說出來的密碼不能打進去、也不能留在歷史紀錄或剪貼簿
+            Detection { secure: true, ..no(&app, &role, "密碼欄位（不輸入、不存檔）".into()) }
+        } else if IsSecureEventInputEnabled() != 0 {
+            no(&app, &role, "系統安全輸入已開啟（例如密碼視窗），不自動輸入".into())
+        } else if TEXT_ROLES.contains(&role.as_str()) {
             yes(&app, &role, "文字欄位")
         } else if role == "AXWebArea" {
             // 整個網頁本身有焦點，代表沒有點進任何輸入框
@@ -113,17 +169,22 @@ pub fn detect() -> Detection {
                 no(&app, &role, format!("不是可輸入的元件（有選取範圍={has_range}）"))
             }
         };
-        CFRelease(el);
-        result
+        if result.has_cursor {
+            // 把元件交給 Target 保管（Drop 時才釋放）
+            Detection { target: Some(Target { pid, el }), ..result }
+        } else {
+            CFRelease(el);
+            result
+        }
     }
 }
 
 fn yes(app: &str, role: &str, reason: &str) -> Detection {
-    Detection { has_cursor: true, app: app.into(), role: role.into(), reason: reason.into() }
+    Detection { has_cursor: true, secure: false, app: app.into(), role: role.into(), reason: reason.into(), target: None }
 }
 
 fn no(app: &str, role: &str, reason: String) -> Detection {
-    Detection { has_cursor: false, app: app.into(), role: role.into(), reason }
+    Detection { has_cursor: false, secure: false, app: app.into(), role: role.into(), reason, target: None }
 }
 
 /// 取得屬性（呼叫端負責 CFRelease）
@@ -171,7 +232,7 @@ pub fn trusted(prompt: bool) -> bool {
 
 /// 打開「系統設定 → 隱私權與安全性 → 輔助使用」
 pub fn open_accessibility_settings() {
-    let _ = std::process::Command::new("open")
+    let _ = std::process::Command::new("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .spawn();
 }

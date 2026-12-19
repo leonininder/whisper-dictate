@@ -18,4 +18,4 @@ hound = "3.5.1"
 tray-icon = "0.28.0"
 whisper-rs = { version = "0.16.0", features = ["metal"] }
 winit = { version = "0.30", default-features = false }
-zhconv = "0.4.2"
+zhconv = { version = "0.4.2", default-features = false, features = ["mediawiki"] } # without "compress": tables embedded uncompressed, no ruzstd (RUSTSEC-2026-0344)

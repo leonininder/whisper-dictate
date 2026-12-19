@@ -92,7 +92,7 @@ pub fn t<'a>(en: &'a str, hant: &'a str, hans: &'a str) -> &'a str {
 
 /// 沒有設定 `lang=` 時，依 macOS 系統偏好語言決定預設值
 pub fn system_default() -> Lang {
-    let out = std::process::Command::new("defaults")
+    let out = std::process::Command::new("/usr/bin/defaults")
         .args(["read", "-g", "AppleLanguages"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())

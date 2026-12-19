@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 export RUSTFLAGS="--remap-path-prefix=$HOME=~"
 export CFLAGS="-ffile-prefix-map=$HOME=~"
 export CXXFLAGS="-ffile-prefix-map=$HOME=~"
-cargo build --release
+cargo build --release --locked
 
 APP=dist/WhisperDictate.app
 rm -rf "$APP"
@@ -34,15 +34,20 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 # Signing: use the stable local certificate from ./setup_signing.sh if it exists (Accessibility
 # permission survives rebuilds); otherwise fall back to ad-hoc (permission must be re-granted after each build).
+# Hardened runtime (--options runtime) blocks code injection (DYLD_INSERT_LIBRARIES) that could borrow
+# the app's Accessibility and microphone permissions; entitlements.plist re-allows only microphone input.
+SIGN_OPTS=(--force --deep --options runtime --entitlements entitlements.plist)
 NAME="WhisperDictate Local Signing"
 KC="$HOME/Library/Keychains/whisperdictate-signing.keychain-db"
 PASS_FILE="$HOME/.config/whisper-dictate/signing/keychain-pass"
 if [[ -f "$KC" && -f "$PASS_FILE" ]]; then
   security unlock-keychain -p "$(cat "$PASS_FILE")" "$KC"
-  codesign --force --deep --keychain "$KC" -s "$NAME" "$APP"
-  echo "Signed with: $NAME (stable)"
+  codesign "${SIGN_OPTS[@]}" --keychain "$KC" -s "$NAME" "$APP"
+  # Lock the signing keychain again right away so other processes cannot sign with the identity
+  security lock-keychain "$KC"
+  echo "Signed with: $NAME (stable, hardened runtime)"
 else
-  codesign --force --deep -s - "$APP"
+  codesign "${SIGN_OPTS[@]}" -s - "$APP"
   echo "Signed ad-hoc (Accessibility permission resets on every build; run ./setup_signing.sh once to avoid this)"
 fi
 echo "Done: $APP"

@@ -230,7 +230,15 @@ pub fn polish(text: &str) -> String {
     for (from, to) in replacements() {
         out = out.replace(from.as_str(), to);
     }
-    out
+    sanitize(&out)
+}
+
+/// 把控制字元（換行、Enter、ESC…）與雙向覆寫字元換成空白。
+/// 辨識結果會被打進任何 app，包括終端機：一個換行就可能讓終端機執行指令。
+fn sanitize(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') { ' ' } else { c })
+        .collect()
 }
 
 fn polish_with(text: &str, lang: Lang) -> String {
@@ -283,6 +291,12 @@ fn replacements() -> &'static [(String, String)] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_removes_control_and_bidi_characters() {
+        assert_eq!(sanitize("ls -la\rrm\n\u{1b}[A\u{202E}abc\tok"), "ls -la rm  [A abc ok");
+        assert_eq!(sanitize("正常的文字，沒有變化。"), "正常的文字，沒有變化。");
+    }
 
     #[test]
     fn polish_converts_script_per_language() {
