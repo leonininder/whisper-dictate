@@ -1,0 +1,23 @@
+# Build output
+/target/
+/dist/
+*.app
+
+# macOS
+.DS_Store
+
+# Models and audio (download separately, see README)
+*.bin
+*.gguf
+*.wav
+*.m4a
+
+# Personal data and signing material (never commit)
+history/
+*.jsonl
+*.p12
+*.cer
+*.pem
+*.key
+*.keychain-db
+keychain-pass
