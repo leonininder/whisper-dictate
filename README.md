@@ -365,6 +365,8 @@ The app is signed with the **hardened runtime**, which stops other programs from
 
 ## Development
 
+Before changing the code (human or AI agent), read [AGENTS.md](AGENTS.md): it lists the traps earlier changes fell into (signing, typing into other apps, private files, quitting).
+
 ```bash
 cargo build --release
 ./target/release/whisper-dictate --help
